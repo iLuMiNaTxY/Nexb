@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf'
 import { z } from 'zod'
-import { db } from './db'
+import { bulkUpsert, getData, refresh, setMeta, wipeAll } from './db'
 import { sectionsOf, meetingProgress, emptyAnswer, isAnswered } from './schema'
 import { DOC_TYPES, PRIORITY, PROJECT_STATUS, TASK_STATUS, type Meeting, type Project } from './types'
 import { fmtDate } from './ui'
@@ -43,7 +43,8 @@ export const meetingJson = (m: Meeting, p: Project) => JSON.stringify({
 }, null, 2)
 
 export async function projectMarkdown(p: Project) {
-  const [meetings, tasks, docs] = await Promise.all([db.meetings, db.tasks, db.docs].map(t => (t as any).where('projectId').equals(p.id).toArray())) as [Meeting[], any[], any[]]
+  const all = getData()
+  const meetings = all.meetings.filter(m => m.projectId === p.id), tasks = all.tasks.filter(t => t.projectId === p.id), docs = all.docs.filter(d => d.projectId === p.id)
   let out = `# ${p.name}\n\n- **Cliente:** ${p.client || 'Não informado'}\n- **Status:** ${PROJECT_STATUS[p.status]}\n- **Início:** ${fmtDate(p.start)}\n- **Previsão de entrega:** ${fmtDate(p.due)}\n\n## Objetivo\n\n${p.objective || '_Não informado_'}\n\n## Descrição\n\n${p.description || '_Não informada_'}\n\n## Tarefas\n\n`
   out += tasks.map(t => `- [${t.status === 'concluida' ? 'x' : ' '}] ${t.title} (${TASK_STATUS[t.status as keyof typeof TASK_STATUS]}, prioridade ${PRIORITY[t.priority as keyof typeof PRIORITY]}, responsável: ${t.assignee || 'não definido'}, prazo: ${fmtDate(t.due)})${t.description ? `\n  ${t.description.replace(/\n/g, '\n  ')}` : ''}`).join('\n') || 'Nenhuma.'
   for (const [type, label] of Object.entries(DOC_TYPES)) {
@@ -103,14 +104,12 @@ export type Backup = z.infer<typeof backupSchema>
 const TABLES = ['projects', 'meetings', 'tasks', 'docs', 'activities'] as const
 
 export async function createBackup(): Promise<Backup> {
-  return db.transaction('r', TABLES.map(t => db.table(t)), async () => {
-    const data = await Promise.all(TABLES.map(t => db.table(t).toArray()))
-    return { app: 'nexb', version: 1, exportedAt: new Date().toISOString(), ...Object.fromEntries(TABLES.map((t, i) => [t, data[i]])) } as Backup
-  })
+  const all = getData()
+  return { app: 'nexb', version: 1, exportedAt: new Date().toISOString(), ...Object.fromEntries(TABLES.map(t => [t, all[t]])) } as Backup
 }
 export async function downloadBackup() {
   await download(`nexb-backup-${new Date().toISOString().slice(0, 10)}.json`, text(JSON.stringify(await createBackup()), 'application/json'))
-  await db.meta.put({ key: 'lastBackup', value: Date.now() })
+  await setMeta('lastBackup', Date.now())
 }
 export function parseBackup(raw: string): Backup {
   let json: unknown
@@ -121,15 +120,17 @@ export function parseBackup(raw: string): Backup {
 }
 /** replace: apaga tudo antes. merge: mantém o atual e sobrescreve apenas versões mais antigas. */
 export async function restoreBackup(b: Backup, mode: 'replace' | 'merge') {
-  await db.transaction('rw', [...TABLES.map(t => db.table(t)), db.meta], async () => {
-    for (const t of TABLES) {
-      const table = db.table(t)
-      if (mode === 'replace') { await table.clear(); await table.bulkPut(b[t]); continue }
-      for (const row of b[t] as any[]) {
-        const current = await table.get(row.id)
-        if (!current || (row.updatedAt ?? 0) > (current.updatedAt ?? 0)) await table.put(row)
-      }
-    }
-    await db.meta.put({ key: 'seeded', value: true })
-  })
+  if (mode === 'replace') {
+    await wipeAll()
+    await bulkUpsert(b)
+  } else {
+    const all = getData()
+    const newer = (t: typeof TABLES[number]) => (b[t] as any[]).filter(row => {
+      const current = (all[t] as any[]).find(x => x.id === row.id)
+      return !current || (row.updatedAt ?? row.at ?? 0) > (current.updatedAt ?? current.at ?? 0)
+    })
+    await bulkUpsert({ projects: newer('projects'), meetings: newer('meetings'), tasks: newer('tasks'), docs: newer('docs'), activities: newer('activities') })
+  }
+  await setMeta('seeded', true)
+  await refresh()
 }

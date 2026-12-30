@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from './db'
+import { useData, importLocalData, dismissImport } from './db'
+import { useAuth } from './auth'
 import { Mark, Empty, go, useUI } from './ui'
 import { Dashboard } from './pages/Dashboard'
 import { Projects, ProjectForm, useProjectActions } from './pages/Projects'
@@ -17,13 +17,10 @@ export function App() {
   const [hash, setHash] = useState(location.hash.slice(1))
   const [menu, setMenu] = useState(false), [editing, setEditing] = useState(false)
   useEffect(() => { const f = () => { setHash(location.hash.slice(1)); setMenu(false); window.scrollTo(0, 0) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
-  const data = useLiveQuery(async () => ({
-    projects: await db.projects.toArray(), tasks: await db.tasks.toArray(), docs: await db.docs.toArray(),
-    activities: await db.activities.orderBy('at').reverse().limit(200).toArray(),
-  }))
+  const data = useData()
   const { run } = useUI()
+  const { email, signOut } = useAuth()
   const actions = useProjectActions()
-  if (!data) return <Empty>Carregando…</Empty>
 
   const [root, pid, tab = 'painel', sub] = hash.split('-')
   const project = root === 'p' ? data.projects.find(p => p.id === pid) : undefined
@@ -44,11 +41,18 @@ export function App() {
         <h3>Seus projetos</h3>
         {active.map(p => <span key={p.id}>{nav(`p-${p.id}-painel`, p.name, p.id === pid)}</span>)}
       </nav>
-      <small>Dados guardados somente neste navegador.</small>
+      <small>Dados salvos na nuvem{email ? ` · ${email}` : ''}</small>
+      <button className="ghost" onClick={() => run(signOut)}>Sair</button>
     </aside>
     {menu && <div className="scrim" onClick={() => setMenu(false)} />}
     <main>
       <header className="top"><button className="menu" aria-label="Abrir menu" aria-expanded={menu} onClick={() => setMenu(true)}>☰</button><span className="logo-m"><Mark size={24} /></span><h1>{title}</h1></header>
+      {data.pendingImport && <section className="card intro" role="status">
+        <h2>Dados encontrados neste aparelho</h2>
+        <p className="body">Antes da nuvem, este navegador guardava {data.pendingImport.projects} projeto(s), {data.pendingImport.tasks} tarefa(s), {data.pendingImport.meetings} reunião(ões) e {data.pendingImport.docs} registro(s). Quer importar para a sua conta? Nada é apagado deste aparelho e importar de novo não duplica.</p>
+        <div className="actions start"><button className="primary" onClick={() => run(importLocalData, 'Dados importados para a nuvem')}>Importar para minha conta</button>
+        <button onClick={dismissImport}>Agora não</button></div>
+      </section>}
       {project && <>
         <div className="toolbar">
           <span className="tag">{project.archived ? 'Arquivado' : PROJECT_STATUS[project.status]}</span><span className="muted">{project.client}</span><span className="spacer" />
