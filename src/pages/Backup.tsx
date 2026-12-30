@@ -1,22 +1,21 @@
 import { useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../db'
+import { useData } from '../db'
 import { downloadBackup, parseBackup, restoreBackup, createBackup, type Backup as B } from '../export'
 import { fmtTime, useUI } from '../ui'
 
 export function Backup() {
   const { run, confirm } = useUI()
-  const last = useLiveQuery(() => db.meta.get('lastBackup'))
+  const last = useData().meta.lastBackup as number | undefined
   const [file, setFile] = useState<B | null>(null), [pasted, setPasted] = useState('')
   const load = (raw: () => Promise<string> | string) => run(async () => setFile(parseBackup(await raw())))
   async function restore(mode: 'merge' | 'replace') {
-    if (mode === 'replace' && !await confirm({ title: 'Substituir todos os dados?', body: 'Tudo o que está neste aparelho será trocado pelo conteúdo do backup.', action: 'Substituir', danger: true })) return
+    if (mode === 'replace' && !await confirm({ title: 'Substituir todos os dados?', body: 'Tudo o que está na sua conta será trocado pelo conteúdo do backup.', action: 'Substituir', danger: true })) return
     if (await run(() => restoreBackup(file!, mode), 'Backup restaurado')) setFile(null)
   }
   return <div className="grid">
     <section className="card"><h2>Fazer backup</h2>
-      <p>Um arquivo com projetos, reuniões, tarefas, documentos e histórico. Guarde fora deste aparelho.</p>
-      <small>{last ? `Último backup baixado: ${fmtTime(last.value as number)}` : 'Você ainda não baixou um backup.'}</small>
+      <p>Um arquivo com projetos, reuniões, tarefas, documentos e histórico da sua conta. Guarde uma cópia fora daqui.</p>
+      <small>{last ? `Último backup baixado: ${fmtTime(last)}` : 'Você ainda não baixou um backup.'}</small>
       <div className="actions start"><button className="primary" onClick={() => run(downloadBackup)}>Baixar backup</button>
         <button onClick={() => run(async () => navigator.clipboard.writeText(JSON.stringify(await createBackup())), 'Backup copiado')}>Copiar como texto</button></div>
     </section>

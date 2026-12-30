@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db, save, remove, uid } from '../db'
+import { save, remove, uid, useData } from '../db'
 import { PRIORITY, TASK_STATUS, type Project, type Task, type TaskStatus } from '../types'
 import { Empty, Field, Modal, Options, fmtDate, fmtTime, today, useDraft, useUI } from '../ui'
 
@@ -8,17 +7,18 @@ function TaskForm({ task, project, onClose }: { task?: Task; project: Project; o
   const { run, confirm } = useUI()
   const [f, set, clear] = useDraft<Task>('tarefa-' + (task?.id ?? project.id), task ?? { id: '', projectId: project.id, title: '', description: '', priority: 'media', assignee: '', due: '', status: 'pendente', createdAt: 0, updatedAt: 0 })
   const [error, setError] = useState('')
-  const history = useLiveQuery(() => task ? db.activities.where('taskId').equals(task.id).toArray() : [], [task?.id]) ?? []
+  const { activities } = useData()
+  const history = task ? activities.filter(a => a.taskId === task.id) : []
   const close = () => { clear(); onClose() }
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!f.title.trim()) return setError('Informe o título.')
     const item = { ...f, title: f.title.trim(), id: f.id || uid(), createdAt: f.createdAt || Date.now() }
-    if (await run(() => save(db.tasks, item, `Tarefa “${item.title}” ${task ? 'atualizada' : 'criada'} (${TASK_STATUS[item.status]})`), 'Tarefa salva')) close()
+    if (await run(() => save('tasks', item, `Tarefa “${item.title}” ${task ? 'atualizada' : 'criada'} (${TASK_STATUS[item.status]})`), 'Tarefa salva')) close()
   }
   async function del() {
     if (!await confirm({ title: 'Excluir tarefa?', body: f.title, action: 'Excluir', danger: true })) return
-    if (await run(() => remove(db.tasks, task!.id, project.id, `Tarefa “${task!.title}” excluída`), 'Tarefa excluída')) close()
+    if (await run(() => remove('tasks', task!.id, project.id, `Tarefa “${task!.title}” excluída`), 'Tarefa excluída')) close()
   }
   return <Modal title={task ? 'Editar tarefa' : 'Nova tarefa'} onClose={close}>
     <form className="form" onSubmit={submit} noValidate>
@@ -41,7 +41,7 @@ export function Tasks({ project, tasks }: { project: Project; tasks: Task[] }) {
   const people = [...new Set(tasks.map(t => t.assignee).filter(Boolean))]
   const list = tasks.filter(t => (!priority || t.priority === priority) && (!who || t.assignee === who) && (t.title + t.description).toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'))
-  const move = (id: string, status: TaskStatus) => { const t = tasks.find(x => x.id === id); if (t && t.status !== status) run(() => save(db.tasks, { ...t, status }, `Tarefa “${t.title}” movida para ${TASK_STATUS[status]}`)) }
+  const move = (id: string, status: TaskStatus) => { const t = tasks.find(x => x.id === id); if (t && t.status !== status) run(() => save('tasks', { ...t, status }, `Tarefa “${t.title}” movida para ${TASK_STATUS[status]}`)) }
   return <>
     <div className="toolbar">
       <input type="search" placeholder="Buscar tarefa" aria-label="Buscar tarefas" value={query} onChange={e => setQuery(e.target.value)} />

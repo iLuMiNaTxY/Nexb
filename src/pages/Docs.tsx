@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { db, save, remove, uid } from '../db'
+import { save, remove, uid } from '../db'
 import { DOC_TYPES, type Doc, type DocType, type Project } from '../types'
 import { Empty, Field, Modal, Options, fmtTime, useDraft, useUI } from '../ui'
 
@@ -12,7 +12,7 @@ function DocForm({ doc, type, project, onClose }: { doc?: Doc; type: DocType; pr
     e.preventDefault()
     if (!f.title.trim()) return setError('Informe o título.')
     const item = { ...f, title: f.title.trim(), id: f.id || uid(), createdAt: f.createdAt || Date.now() }
-    if (await run(() => save(db.docs, item, `${DOC_TYPES[item.type]}: “${item.title}” ${doc ? 'atualizado' : 'registrado'}`), 'Registro salvo')) close()
+    if (await run(() => save('docs', item, `${DOC_TYPES[item.type]}: “${item.title}” ${doc ? 'atualizado' : 'registrado'}`), 'Registro salvo')) close()
   }
   return <Modal title={doc ? 'Editar registro' : 'Novo registro'} onClose={close}>
     <form className="form" onSubmit={submit} noValidate>
@@ -31,7 +31,7 @@ export function Docs({ project, docs }: { project: Project; docs: Doc[] }) {
   const [type, setType] = useState<DocType | ''>(''), [query, setQuery] = useState('')
   const list = docs.filter(d => (!type || d.type === type) && (d.title + d.body).toLowerCase().includes(query.toLowerCase())).sort((a, b) => b.updatedAt - a.updatedAt)
   async function del(d: Doc) {
-    if (await confirm({ title: 'Excluir registro?', body: d.title, action: 'Excluir', danger: true })) run(() => remove(db.docs, d.id, project.id, `Registro “${d.title}” excluído`), 'Registro excluído')
+    if (await confirm({ title: 'Excluir registro?', body: d.title, action: 'Excluir', danger: true })) run(() => remove('docs', d.id, project.id, `Registro “${d.title}” excluído`), 'Registro excluído')
   }
   return <>
     <div className="toolbar">

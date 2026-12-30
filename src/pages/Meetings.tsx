@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db, save, remove, uid, log } from '../db'
+import { useEffect, useRef, useState } from 'react'
+import { save, remove, uid, log, putMeeting, useData } from '../db'
 import { TEMPLATES, sectionsOf, meetingProgress, emptyAnswer, isAnswered, type Question } from '../schema'
 import type { Answer, Meeting, Project } from '../types'
 import { Empty, Field, Options, Progress, fmtDate, go, today, useUI } from '../ui'
@@ -8,15 +7,15 @@ import { exportMeeting, meetingMarkdown } from '../export'
 
 export function Meetings({ project }: { project: Project }) {
   const { run, confirm } = useUI()
-  const list = useLiveQuery(() => db.meetings.where('projectId').equals(project.id).toArray(), [project.id])
+  const list = useData().meetings.filter(m => m.projectId === project.id)
   const [template, setTemplate] = useState<Meeting['template']>('crm'), [query, setQuery] = useState('')
   async function create() {
     const now = Date.now(), a = (value: string) => ({ ...emptyAnswer, value })
     const m: Meeting = { id: uid(), projectId: project.id, title: template === 'crm' ? 'Diagnóstico inicial' : 'Nova reunião', date: today(), template, answers: { dataReuniao: a(today()), ...(project.client ? { clinica: a(project.client) } : {}) }, custom: [], notes: '', createdAt: now, updatedAt: now }
-    if (await run(() => save(db.meetings, m, `Reunião “${m.title}” criada`))) go(`p-${project.id}-reunioes-${m.id}`)
+    if (await run(() => save('meetings', m, `Reunião “${m.title}” criada`))) go(`p-${project.id}-reunioes-${m.id}`)
   }
   async function del(m: Meeting) {
-    if (await confirm({ title: 'Excluir reunião?', body: `As respostas de “${m.title}” serão apagadas.`, action: 'Excluir', danger: true })) run(() => remove(db.meetings, m.id, project.id, `Reunião “${m.title}” excluída`), 'Reunião excluída')
+    if (await confirm({ title: 'Excluir reunião?', body: `As respostas de “${m.title}” serão apagadas.`, action: 'Excluir', danger: true })) run(() => remove('meetings', m.id, project.id, `Reunião “${m.title}” excluída`), 'Reunião excluída')
   }
   const shown = (list ?? []).filter(m => (m.title + m.notes + Object.values(m.answers).map(a => a.value + a.note).join(' ')).toLowerCase().includes(query.toLowerCase())).sort((a, b) => b.date.localeCompare(a.date))
   return <>
@@ -34,8 +33,7 @@ export function Meetings({ project }: { project: Project }) {
 }
 
 export function MeetingEditor({ id, project }: { id: string; project: Project }) {
-  const stored = useLiveQuery(() => db.meetings.get(id).then(m => m ?? null), [id])
-  if (stored === undefined) return <Empty>Carregando…</Empty>
+  const stored = useData().meetings.find(m => m.id === id)
   if (!stored) return <Empty>Reunião não encontrada.</Empty>
   return <Editor key={stored.id} initial={stored} project={project} />
 }
@@ -46,14 +44,20 @@ function Editor({ initial, project }: { initial: Meeting; project: Project }) {
   const ref = useRef(initial), logged = useRef(false)
   const [state, setState] = useState<'salvo' | 'salvando' | 'erro'>('salvo')
   const [filter, setFilter] = useState<'todas' | 'pendentes'>('todas'), [extra, setExtra] = useState('')
-  // Cada alteração é gravada imediatamente: não há botão “salvar” para esquecer.
+  // Autosave na nuvem com pequena espera para agrupar teclas: não há botão “salvar”.
+  const timer = useRef(0)
+  const flush = () => {
+    const next = ref.current
+    putMeeting(next).then(() => {
+      if (ref.current === next) setState('salvo')
+      if (!logged.current) { logged.current = true; return log(project.id, `Reunião “${next.title}” editada`) }
+    }).catch(e => { setState('erro'); toast((e as Error).message || 'Falha ao salvar na nuvem. Copie o texto e verifique a conexão.', true) })
+  }
+  useEffect(() => () => { clearTimeout(timer.current) }, [])
   function change(patch: Partial<Meeting>) {
     const next = { ...ref.current, ...patch, updatedAt: Date.now() }
     ref.current = next; setM(next); setState('salvando')
-    db.meetings.put(next).then(() => {
-      if (ref.current === next) setState('salvo')
-      if (!logged.current) { logged.current = true; return log(project.id, `Reunião “${next.title}” editada`) }
-    }).catch(() => { setState('erro'); toast('Falha ao salvar. Copie o texto e verifique o armazenamento do navegador.', true) })
+    clearTimeout(timer.current); timer.current = window.setTimeout(flush, 700)
   }
   const answer = (qid: string, patch: Partial<Answer>) => change({ answers: { ...ref.current.answers, [qid]: { ...emptyAnswer, ...ref.current.answers[qid], ...patch } } })
   const sections = sectionsOf(m), prog = meetingProgress(m)
@@ -67,7 +71,7 @@ function Editor({ initial, project }: { initial: Meeting; project: Project }) {
   return <>
     <div className="toolbar">
       <button onClick={() => go(`p-${project.id}-reunioes`)}>← Reuniões</button>
-      <span className={'tag ' + (state === 'erro' ? 'late' : '')} role="status">{state === 'salvo' ? 'Salvo neste aparelho' : state === 'salvando' ? 'Salvando…' : 'Erro ao salvar'}</span>
+      <span className={'tag ' + (state === 'erro' ? 'late' : '')} role="status">{state === 'salvo' ? 'Salvo na nuvem' : state === 'salvando' ? 'Salvando na nuvem…' : 'Erro ao salvar'}</span>
       <span className="spacer" />
       {(['md', 'json', 'pdf'] as const).map(f => <button key={f} onClick={() => run(() => exportMeeting(f, ref.current, project))}>Baixar {f === 'md' ? 'Markdown' : f.toUpperCase()}</button>)}
       <button onClick={() => run(() => navigator.clipboard.writeText(meetingMarkdown(ref.current, project)), 'Markdown copiado. Cole na IA.')}>Copiar para IA</button>

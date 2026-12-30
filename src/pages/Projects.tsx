@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { z } from 'zod'
-import { db, save, uid, deleteProject } from '../db'
+import { save, uid, deleteProject } from '../db'
 import { PROJECT_STATUS, type Project, type Task } from '../types'
 import { Empty, Field, Modal, Options, Progress, fmtDate, go, today, useDraft, useUI } from '../ui'
 import { progressOf } from './Dashboard'
@@ -20,7 +20,7 @@ export function ProjectForm({ project, onClose }: { project?: Project; onClose: 
     const item = { ...f, name: f.name.trim(), id: f.id || uid(), createdAt: f.createdAt || Date.now() }
     const changed = project ? (['name', 'client', 'description', 'objective', 'status', 'start', 'due'] as const).filter(k => project[k] !== item[k]) : []
     const labels = { name: 'nome', client: 'cliente', description: 'descrição', objective: 'objetivo', status: 'status', start: 'início', due: 'entrega' }
-    if (await run(() => save(db.projects, item, project ? `Projeto “${item.name}” editado${changed.length ? ': ' + changed.map(k => labels[k]).join(', ') : ''}` : `Projeto “${item.name}” criado`), 'Projeto salvo')) { close(); if (!project) go(`p-${item.id}-painel`) }
+    if (await run(() => save('projects', item, project ? `Projeto “${item.name}” editado${changed.length ? ': ' + changed.map(k => labels[k]).join(', ') : ''}` : `Projeto “${item.name}” criado`), 'Projeto salvo')) { close(); if (!project) go(`p-${item.id}-painel`) }
   }
   return <Modal title={project ? 'Editar projeto' : 'Novo projeto'} onClose={close}>
     <form onSubmit={submit} className="form" noValidate>
@@ -39,7 +39,7 @@ export function ProjectForm({ project, onClose }: { project?: Project; onClose: 
 export function useProjectActions() {
   const { run, confirm } = useUI()
   return {
-    archive: (p: Project) => run(() => save(db.projects, { ...p, archived: !p.archived }, p.archived ? `Projeto “${p.name}” reativado` : `Projeto “${p.name}” arquivado`), p.archived ? 'Projeto reativado' : 'Projeto arquivado'),
+    archive: (p: Project) => run(() => save('projects', { ...p, archived: !p.archived }, p.archived ? `Projeto “${p.name}” reativado` : `Projeto “${p.name}” arquivado`), p.archived ? 'Projeto reativado' : 'Projeto arquivado'),
     async destroy(p: Project) {
       if (!await confirm({ title: 'Excluir projeto?', body: `“${p.name}”, suas reuniões, tarefas e documentos serão apagados. Faça um backup antes se tiver dúvida.`, action: 'Excluir definitivamente', danger: true })) return
       if (await run(() => deleteProject(p.id), 'Projeto excluído')) go('projetos')
